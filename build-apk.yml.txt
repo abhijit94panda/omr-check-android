@@ -1,0 +1,82 @@
+name: Build OMR Check Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Bundle offline JavaScript & OCR vendor libraries
+        run: |
+          set -euo pipefail
+          VENDOR="app/src/main/assets/www/vendor"
+          TESS="$VENDOR/tesseract"
+          LANG_DIR="$TESS/lang-data"
+          mkdir -p "$VENDOR" "$TESS" "$LANG_DIR"
+
+          # PDF.js 3.11.174
+          curl -fSL "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" -o "$VENDOR/pdf.min.js"
+          curl -fSL "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js" -o "$VENDOR/pdf.worker.min.js"
+
+          # jsPDF 2.5.1
+          curl -fSL "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" -o "$VENDOR/jspdf.umd.min.js"
+
+          # Tesseract.js v5 (offline OCR for scanned Answer Key images/PDFs)
+          curl -fSL "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" -o "$TESS/tesseract.min.js"
+          curl -fSL "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js" -o "$TESS/worker.min.js"
+          curl -fSL "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core.wasm.js" -o "$TESS/tesseract-core.wasm.js"
+          curl -fSL "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core.wasm" -o "$TESS/tesseract-core.wasm"
+          curl -fSL "https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int/eng.traineddata.gz" -o "$LANG_DIR/eng.traineddata.gz"
+
+          echo "=== Bundled Offline Assets ==="
+          ls -lh "$VENDOR" "$TESS" "$LANG_DIR"
+
+      - name: Build Debug APK (ready to install)
+        run: gradle :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Prepare APK output
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/OMR-Check.apk
+          ls -lh dist/OMR-Check.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OMR-Check-APK
+          path: dist/OMR-Check.apk
+          retention-days: 90
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/OMR-Check.apk
+          generate_release_notes: true
